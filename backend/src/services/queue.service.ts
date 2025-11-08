@@ -8,9 +8,13 @@ interface JobData {
   genre: string;
   voice: string;
   numberOfImages: number;
+  userId?: string; // User ID for usage tracking
+  videoTitle?: string; // Title for usage tracking
   numberOfVideos?: number;
   platform?: string;
   customInstructions?: string;
+  templateId?: string; // NEW: Template-based generation
+  storyCount?: number; // NEW: For template story count
   options: {
     autoSubtitles: boolean;
     kenBurnsEffect: boolean;
@@ -33,6 +37,7 @@ interface JobStatus {
   downloadUrl?: string;
   folderPath?: string;
   generatedScript?: string;
+  thumbnailPrompt?: string;
   partialAssets?: {
     script?: { status: 'success' | 'failed'; path?: string; error?: string };
     audio?: { status: 'success' | 'failed'; path?: string; duration?: number; error?: string };

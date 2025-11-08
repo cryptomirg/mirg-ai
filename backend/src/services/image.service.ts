@@ -6,17 +6,14 @@ import { generateImagePrompts } from './script.service';
 import logger from '../utils/logger';
 
 const genai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY
+  apiKey: process.env.GOOGLE_AI_API_KEY || process.env.GEMINI_API_KEY
 });
 
 // List available models on startup
 (async () => {
   try {
-    const models = await genai.models.list();
-    logger.info('Available Gemini models:');
-    models.forEach((model: any) => {
-      logger.info(`  - ${model.name || model.id || model}`);
-    });
+    // Note: model listing may not be available in all SDK versions
+    logger.info('Using Gemini 2.5 Flash Image for image generation');
   } catch (error) {
     logger.warn('Could not list Gemini models:', error);
   }
@@ -74,18 +71,15 @@ const generateImageWithGemini = async (prompt: string): Promise<Buffer> => {
   try {
     logger.info('Calling Gemini 2.5 Flash Image (Nano Banana) for image generation...');
     
-    // Enhanced prompt for cinematic documentary style
-    const enhancedPrompt = `${prompt}. Photorealistic, cinematic lighting, documentary photography style, high detail, professional quality.`;
+    // Enhanced prompt for cinematic documentary style with explicit dimensions
+    const enhancedPrompt = `${prompt}. Photorealistic, cinematic lighting, documentary photography style, high detail, professional quality, 16:9 horizontal format, 1280x720 resolution.`;
     
     // Use generate_content with gemini-2.5-flash-image (as per official docs)
     const response = await genai.models.generateContent({
       model: 'gemini-2.5-flash-image',
       contents: [enhancedPrompt],
       config: {
-        responseModalities: ['Image'], // Only return images, no text
-        imageConfig: {
-          aspectRatio: '16:9' // Documentary aspect ratio
-        }
+        responseModalities: ['Image'] // Only return images, no text
       }
     });
     
@@ -94,7 +88,7 @@ const generateImageWithGemini = async (prompt: string): Promise<Buffer> => {
       throw new Error('No candidates returned from Gemini');
     }
     
-    const parts = response.candidates[0].content.parts;
+    const parts = response.candidates[0]?.content?.parts;
     if (!parts || parts.length === 0) {
       throw new Error('No parts in response');
     }
@@ -106,7 +100,7 @@ const generateImageWithGemini = async (prompt: string): Promise<Buffer> => {
       throw new Error('No image data found in response parts');
     }
     
-    logger.info('✓ Successfully generated image with Gemini 2.5 Flash Image');
+    logger.info('✓ Successfully generated image with Gemini 2.5 Flash Image (1280x720)');
     
     // The data is base64 encoded
     return Buffer.from(imagePart.inlineData.data, 'base64');

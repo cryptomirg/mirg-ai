@@ -1,7 +1,7 @@
 {
-  "name": "autogen-vid-backend",
+  "name": "mirg-backend",
   "version": "1.0.0",
-  "description": "Backend API for AI Video Generation",
+  "description": "Mirg - Backend API for AI Video Generation",
   "main": "dist/server.js",
   "scripts": {
     "dev": "ts-node-dev --respawn --transpile-only src/server.ts",

@@ -5,8 +5,11 @@ import { generateVoiceover } from './voice.service';
 import { generateImages } from './image.service';
 import { generateThumbnail } from './thumbnail.service';
 import { generateMultipleVeoVideos } from './veo.service';
-import { emitProgress, emitScriptGenerated, emitImagesGenerated, emitAudioGenerated, emitVideoComplete, emitError } from './socket.service';
+import { generateTitleAndTags } from './titleTags.service';
+import { emitProgress, emitScriptGenerated, emitImagesGenerated, emitAudioGenerated, emitTitleTagsGenerated, emitVideoComplete, emitError } from './socket.service';
 import { getEstimatedTimes } from './estimations.service';
+import { UsageService } from './usage.service';
+import { StorageService } from './storage.service';
 import logger from '../utils/logger';
 import fs from 'fs';
 import path from 'path';
@@ -21,6 +24,10 @@ interface JobData {
   numberOfVideos?: number;
   platform?: string;
   customInstructions?: string;
+  templateId?: string; // NEW: Template-based generation
+  storyCount?: number; // NEW: For template story count
+  userId?: string; // User ID for usage tracking
+  videoTitle?: string; // Title for usage tracking
   options: {
     autoSubtitles: boolean;
     kenBurnsEffect: boolean;
@@ -42,6 +49,7 @@ export const processVideoGeneration = async (jobId: string, data: JobData) => {
     script: { status: 'failed' },
     audio: { status: 'failed' },
     images: { status: 'failed' },
+    titleTags: { status: 'failed' },
     thumbnail: { status: 'failed' },
     videos: { status: 'failed' }
   };
@@ -106,7 +114,9 @@ export const processVideoGeneration = async (jobId: string, data: JobData) => {
         data.sourceType,
         {
           platform: data.platform,
-          customInstructions: data.customInstructions
+          customInstructions: data.customInstructions,
+          templateId: data.templateId, // NEW: Pass template ID
+          storyCount: data.storyCount // NEW: Pass story count
         },
         (chunk) => {
           // Stream progress updates for script generation
@@ -125,11 +135,39 @@ export const processVideoGeneration = async (jobId: string, data: JobData) => {
       const scriptTime = Math.floor((Date.now() - stepStartTime) / 1000);
       logger.info(`Script generated in ${scriptTime}s`);
       
-      // Save script immediately
-      const scriptPath = path.join(outputFolder, 'script.txt');
-      fs.writeFileSync(scriptPath, script, 'utf-8');
-      partialAssets.script = { status: 'success', path: 'script.txt' };
-      logger.info(`Script saved to ${scriptPath}`);
+        // Save script to local folder
+        const scriptPath = path.join(outputFolder, 'script.txt');
+        fs.writeFileSync(scriptPath, script, 'utf-8');
+        logger.info(`Script saved to ${scriptPath}`);
+
+        // Upload script to Firebase Storage
+        try {
+          const scriptUrl = await StorageService.uploadFile(
+            scriptPath,
+            data.userId || 'anonymous',
+            jobId,
+            'script.txt'
+          );
+          partialAssets.script = { status: 'success', path: 'script.txt', url: scriptUrl };
+          logger.info(`Script uploaded to Firebase Storage`);
+        } catch (uploadError: any) {
+          logger.error(`Failed to upload script to Firebase:`, uploadError);
+          partialAssets.script = { status: 'success', path: 'script.txt', uploadFailed: true };
+        }
+
+        // Track script usage
+        if (data.userId) {
+          const wordCount = script.split(/\s+/).length;
+          const estimatedInputTokens = Math.ceil(sourceContent.split(/\s+/).length * 1.3);
+          const estimatedOutputTokens = Math.ceil(wordCount * 1.3);
+          await UsageService.trackScriptGeneration(
+            data.userId,
+            jobId,
+            data.videoTitle || 'Untitled Video',
+            estimatedInputTokens,
+            estimatedOutputTokens
+          );
+        }
       
     } catch (error: any) {
       logger.error(`Script generation failed for job ${jobId}:`, error);
@@ -188,16 +226,39 @@ export const processVideoGeneration = async (jobId: string, data: JobData) => {
 };
 
 // Continue asset generation after script approval
-export const continueAfterScriptApproval = async (jobId: string, approvedScript: string) => {
+interface GenerationOptions {
+  generateVoiceover?: boolean;
+  generateImages?: boolean;
+  generateTitleTags?: boolean;
+  generateVideos?: boolean;
+  generateThumbnail?: boolean;
+}
+
+export const continueAfterScriptApproval = async (
+  jobId: string, 
+  approvedScript: string, 
+  selectedVoice?: string,
+  options?: GenerationOptions
+) => {
   const jobStartTime = Date.now();
+  
+  // Set default options
+  const genOptions: Required<GenerationOptions> = {
+    generateVoiceover: options?.generateVoiceover !== false,
+    generateImages: options?.generateImages !== false,
+    generateTitleTags: options?.generateTitleTags !== false,
+    generateVideos: options?.generateVideos === true,
+    generateThumbnail: options?.generateThumbnail !== false
+  };
   
   // Initialize partial assets tracking
   const partialAssets: any = {
     script: { status: 'success', path: 'script.txt' }, // Script already generated
-    audio: { status: 'failed' },
-    images: { status: 'failed' },
-    thumbnail: { status: 'failed' },
-    videos: { status: 'failed' }
+    audio: genOptions.generateVoiceover ? { status: 'pending' } : { status: 'skipped' },
+    images: genOptions.generateImages ? { status: 'pending' } : { status: 'skipped' },
+    titleTags: genOptions.generateTitleTags ? { status: 'pending' } : { status: 'skipped' },
+    thumbnail: genOptions.generateThumbnail ? { status: 'pending' } : { status: 'skipped' },
+    videos: genOptions.generateVideos ? { status: 'pending' } : { status: 'skipped' }
   };
   
   let hasAnyFailure = false;
@@ -209,15 +270,30 @@ export const continueAfterScriptApproval = async (jobId: string, approvedScript:
       throw new Error('Job data not found - cannot continue');
     }
     
-    logger.info(`Continuing asset generation for job ${jobId} with approved script`);
+    // Use selected voice or fall back to original voice from job data
+    const voiceToUse = selectedVoice || data.voice;
+    
+    logger.info(`Continuing asset generation for job ${jobId}`, {
+      voice: voiceToUse,
+      options: genOptions
+    });
+    
+    const skipMessage = [];
+    if (!genOptions.generateVoiceover) skipMessage.push('voiceover');
+    if (!genOptions.generateImages) skipMessage.push('images');
+    if (!genOptions.generateTitleTags) skipMessage.push('title/tags');
+    if (!genOptions.generateVideos) skipMessage.push('videos');
+    if (!genOptions.generateThumbnail) skipMessage.push('thumbnail');
+    
+    const skipText = skipMessage.length > 0 ? ` (skipping: ${skipMessage.join(', ')})` : '';
     
     updateJobStatus(jobId, { 
       status: 'processing',
-      currentStep: 'Resuming asset generation...',
+      currentStep: `Resuming asset generation...${skipText}`,
       progress: 35,
       partialAssets
     });
-    emitProgress(jobId, 'Script approved! Resuming asset generation...', 35, false);
+    emitProgress(jobId, `Script approved! Resuming asset generation...${skipText}`, 35, false);
     
     const script = approvedScript;
     const estimatedTimes = getEstimatedTimes(data.videoLength, data.numberOfImages);
@@ -228,63 +304,87 @@ export const continueAfterScriptApproval = async (jobId: string, approvedScript:
       fs.mkdirSync(outputFolder, { recursive: true });
     }
     
-    // Step 3: Generate voiceover
+    // Step 3: Generate voiceover (conditional)
     let stepStartTime = Date.now();
     let audioPath: string | undefined;
-    try {
-      updateJobStatus(jobId, { 
-        currentStep: 'Creating voiceover...',
-        progress: 40,
-        partialAssets
-      });
-      emitProgress(jobId, 'Creating voiceover...', 40, false, {
-        stepStartTime,
-        estimatedRemainingSeconds: estimatedTimes.voice
-      });
-      
-      audioPath = await generateVoiceover(jobId, script, data.voice, (current, total) => {
-        const elapsed = Math.floor((Date.now() - stepStartTime) / 1000);
-        const progressPercent = 40 + ((current / total) * 15);
-        emitProgress(jobId, `Creating voiceover... (${current}/${total} chunks, ${elapsed}s)`, progressPercent, false, {
-          stepStartTime,
-          elapsedSeconds: elapsed,
-          estimatedRemainingSeconds: estimatedTimes.voice - elapsed
+    if (genOptions.generateVoiceover) {
+      try {
+        updateJobStatus(jobId, { 
+          currentStep: `Creating voiceover with ${voiceToUse} voice...`,
+          progress: 40,
+          partialAssets
         });
-      });
-      
-      const voiceTime = Math.floor((Date.now() - stepStartTime) / 1000);
-      logger.info(`Voiceover generated in ${voiceTime}s`);
-      
-      // Copy audio file immediately
-      const outputAudioPath = path.join(outputFolder, 'voiceover.mp3');
-      fs.copyFileSync(audioPath, outputAudioPath);
-      partialAssets.audio = { status: 'success', path: 'voiceover.mp3', duration: voiceTime };
-      logger.info(`Audio saved to ${outputAudioPath}`);
-      
-      // Emit audio generated event
-      emitAudioGenerated(jobId, voiceTime);
-    } catch (error: any) {
-      logger.error(`Voiceover generation failed for job ${jobId}:`, error);
-      partialAssets.audio = { status: 'failed', error: error.message };
-      hasAnyFailure = true;
-      emitProgress(jobId, `⚠️ Voiceover generation failed: ${error.message}. Continuing with other assets...`, 40, true);
+        emitProgress(jobId, `Creating voiceover with ${voiceToUse} voice...`, 40, false, {
+          stepStartTime,
+          estimatedRemainingSeconds: estimatedTimes.voice
+        });
+        
+        audioPath = await generateVoiceover(jobId, script, voiceToUse, (current, total) => {
+          const elapsed = Math.floor((Date.now() - stepStartTime) / 1000);
+          const progressPercent = 40 + ((current / total) * 15);
+          emitProgress(jobId, `Creating voiceover... (${current}/${total} chunks, ${elapsed}s)`, progressPercent, false, {
+            stepStartTime,
+            elapsedSeconds: elapsed,
+            estimatedRemainingSeconds: estimatedTimes.voice - elapsed
+          });
+        });
+        
+        const voiceTime = Math.floor((Date.now() - stepStartTime) / 1000);
+        logger.info(`Voiceover generated in ${voiceTime}s`);
+        
+        // Copy audio file to output folder
+        const outputAudioPath = path.join(outputFolder, 'voiceover.mp3');
+        fs.copyFileSync(audioPath, outputAudioPath);
+        logger.info(`Audio saved to ${outputAudioPath}`);
+        
+        // Upload to Firebase Storage
+        try {
+          const audioUrl = await StorageService.uploadFile(
+            outputAudioPath,
+            data.userId || 'anonymous',
+            jobId,
+            'voiceover.mp3'
+          );
+          partialAssets.audio = { status: 'success', path: 'voiceover.mp3', url: audioUrl, duration: voiceTime };
+          logger.info(`Audio uploaded to Firebase Storage`);
+          
+          // Clean up local file
+          StorageService.cleanupLocalFile(audioPath);
+        } catch (uploadError: any) {
+          logger.error(`Failed to upload audio to Firebase:`, uploadError);
+          // Keep local path as fallback
+          partialAssets.audio = { status: 'success', path: 'voiceover.mp3', duration: voiceTime, uploadFailed: true };
+        }
+        
+        // Emit audio generated event
+        emitAudioGenerated(jobId, voiceTime);
+      } catch (error: any) {
+        logger.error(`Voiceover generation failed for job ${jobId}:`, error);
+        partialAssets.audio = { status: 'failed', error: error.message };
+        hasAnyFailure = true;
+        emitProgress(jobId, `⚠️ Voiceover generation failed: ${error.message}. Continuing with other assets...`, 40, true);
+      }
+    } else {
+      logger.info(`Skipping voiceover generation for job ${jobId} (user opted out)`);
+      partialAssets.audio = { status: 'skipped' };
     }
     
-    // Step 4: Generate images
+    // Step 4: Generate images (conditional)
     stepStartTime = Date.now();
     let imagePaths: string[] = [];
-    try {
-      updateJobStatus(jobId, { 
-        currentStep: `Generating images (0/${data.numberOfImages})...`,
-        progress: 55,
-        partialAssets
-      });
-      emitProgress(jobId, 'Generating images...', 55, false, {
-        stepStartTime,
-        estimatedRemainingSeconds: estimatedTimes.images
-      });
-      
-      imagePaths = await generateImages(jobId, script, data.numberOfImages, (current, total) => {
+    if (genOptions.generateImages) {
+      try {
+        updateJobStatus(jobId, { 
+          currentStep: `Generating images (0/${data.numberOfImages})...`,
+          progress: 55,
+          partialAssets
+        });
+        emitProgress(jobId, 'Generating images...', 55, false, {
+          stepStartTime,
+          estimatedRemainingSeconds: estimatedTimes.images
+        });
+        
+        imagePaths = await generateImages(jobId, script, data.numberOfImages, (current, total) => {
         const elapsed = Math.floor((Date.now() - stepStartTime) / 1000);
         const progress = 55 + ((current / total) * 20);
         const timePerImage = current > 0 ? elapsed / current : estimatedTimes.images / total;
@@ -306,30 +406,110 @@ export const continueAfterScriptApproval = async (jobId: string, approvedScript:
       const imagesTime = Math.floor((Date.now() - stepStartTime) / 1000);
       logger.info(`Images generated in ${imagesTime}s`);
       
-      // Copy images immediately
+      // Copy images to output folder and upload to Firebase
       const imageFilenames: string[] = [];
+      const imageUrls: string[] = [];
       for (let i = 0; i < imagePaths.length; i++) {
         const imageName = `image-${i + 1}.png`;
         const outputImagePath = path.join(outputFolder, imageName);
         fs.copyFileSync(imagePaths[i], outputImagePath);
         imageFilenames.push(imageName);
         logger.info(`Image ${i + 1} copied to ${outputImagePath}`);
+        
+        // Upload to Firebase Storage
+        try {
+          const imageUrl = await StorageService.uploadFile(
+            outputImagePath,
+            data.userId || 'anonymous',
+            jobId,
+            imageName
+          );
+          imageUrls.push(imageUrl);
+          logger.info(`Image ${i + 1} uploaded to Firebase Storage`);
+          
+          // Clean up temp file
+          StorageService.cleanupLocalFile(imagePaths[i]);
+        } catch (uploadError: any) {
+          logger.error(`Failed to upload image ${i + 1} to Firebase:`, uploadError);
+          imageUrls.push(''); // Empty URL on failure
+        }
       }
       
-      partialAssets.images = { status: 'success', paths: imageFilenames, count: imagePaths.length };
+      partialAssets.images = { 
+        status: 'success', 
+        paths: imageFilenames, 
+        urls: imageUrls,
+        count: imagePaths.length 
+      };
       
       // Emit images generated event with filenames
       emitImagesGenerated(jobId, imageFilenames);
-    } catch (error: any) {
-      logger.error(`Image generation failed for job ${jobId}:`, error);
-      partialAssets.images = { status: 'failed', error: error.message };
-      hasAnyFailure = true;
-      emitProgress(jobId, `⚠️ Image generation failed: ${error.message}. Continuing with other assets...`, 55, true);
+      } catch (error: any) {
+        logger.error(`Image generation failed for job ${jobId}:`, error);
+        partialAssets.images = { status: 'failed', error: error.message };
+        hasAnyFailure = true;
+        emitProgress(jobId, `⚠️ Image generation failed: ${error.message}. Continuing with other assets...`, 55, true);
+      }
+    } else {
+      logger.info(`Skipping image generation for job ${jobId} (user opted out)`);
+      partialAssets.images = { status: 'skipped' };
     }
     
-    // Step 5: Generate Veo videos (optional)
+    // Step 5: Generate title and tags (conditional)
+    stepStartTime = Date.now();
+    let titleTags: { titles: string[]; tags: string[] } | undefined;
+    if (genOptions.generateTitleTags) {
+      try {
+        updateJobStatus(jobId, { 
+          currentStep: 'Generating YouTube title and tags...',
+          progress: 76,
+          partialAssets
+        });
+        emitProgress(jobId, 'Generating YouTube title and tags...', 76, false, {
+          stepStartTime
+        });
+        
+        titleTags = await generateTitleAndTags(script, data.templateId);
+        
+        const titleTagsTime = Math.floor((Date.now() - stepStartTime) / 1000);
+        logger.info(`Title and tags generated in ${titleTagsTime}s`);
+        
+        // Save to local file
+        const titleTagsPath = path.join(outputFolder, 'title-tags.json');
+        fs.writeFileSync(titleTagsPath, JSON.stringify(titleTags, null, 2), 'utf-8');
+        logger.info(`Title and tags saved to ${titleTagsPath}`);
+        
+        // Upload to Firebase Storage
+        try {
+          const titleTagsUrl = await StorageService.uploadFile(
+            titleTagsPath,
+            data.userId || 'anonymous',
+            jobId,
+            'title-tags.json'
+          );
+          partialAssets.titleTags = { status: 'success', path: 'title-tags.json', url: titleTagsUrl, ...titleTags };
+          logger.info(`Title-tags uploaded to Firebase Storage`);
+        } catch (uploadError: any) {
+          logger.error(`Failed to upload title-tags to Firebase:`, uploadError);
+          partialAssets.titleTags = { status: 'success', path: 'title-tags.json', uploadFailed: true, ...titleTags };
+        }
+        
+        // Emit socket event to frontend
+        emitTitleTagsGenerated(jobId, titleTags.titles, titleTags.tags);
+      } catch (error: any) {
+        logger.error(`Title/tags generation failed for job ${jobId}:`, error);
+        partialAssets.titleTags = { status: 'failed', error: error.message };
+        hasAnyFailure = true;
+        emitProgress(jobId, `⚠️ Title/tags generation failed: ${error.message}. Continuing with other assets...`, 76, true);
+      }
+    } else {
+      logger.info(`Skipping title/tags generation for job ${jobId} (user opted out)`);
+      partialAssets.titleTags = { status: 'skipped' };
+    }
+    
+    // Step 6: Generate Veo videos (optional)
     let videoPaths: string[] = [];
-    if (data.options.generateVeoVideos && data.numberOfVideos && data.numberOfVideos > 0) {
+    if (genOptions.generateVideos && data.options.generateVeoVideos && data.numberOfVideos && data.numberOfVideos > 0) {
       stepStartTime = Date.now();
       try {
         updateJobStatus(jobId, { 
@@ -393,37 +573,13 @@ export const continueAfterScriptApproval = async (jobId: string, approvedScript:
       }
     }
     
-    // Step 6: Generate thumbnail (optional)
-    let thumbnailPath;
-    if (data.options.generateThumbnail) {
-      stepStartTime = Date.now();
-      try {
-        updateJobStatus(jobId, { 
-          currentStep: 'Creating thumbnail...',
-          progress: 80,
-          partialAssets
-        });
-        emitProgress(jobId, 'Creating thumbnail...', 80, false, {
-          stepStartTime,
-          estimatedRemainingSeconds: estimatedTimes.thumbnail
-        });
-        
-        thumbnailPath = await generateThumbnail(jobId, script);
-        
-        const thumbnailTime = Math.floor((Date.now() - stepStartTime) / 1000);
-        logger.info(`Thumbnail generated in ${thumbnailTime}s`);
-        
-        // Copy thumbnail immediately
-        const outputThumbnailPath = path.join(outputFolder, 'thumbnail.png');
-        fs.copyFileSync(thumbnailPath, outputThumbnailPath);
-        partialAssets.thumbnail = { status: 'success', path: 'thumbnail.png' };
-        logger.info(`Thumbnail copied to ${outputThumbnailPath}`);
-      } catch (error: any) {
-        logger.error(`Thumbnail generation failed for job ${jobId}:`, error);
-        partialAssets.thumbnail = { status: 'failed', error: error.message };
-        hasAnyFailure = true;
-        emitProgress(jobId, `⚠️ Thumbnail generation failed: ${error.message}. Continuing...`, 80, true);
-      }
+    // Step 7: Thumbnail setup (user can create later via generator)
+    if (genOptions.generateThumbnail && data.options.generateThumbnail) {
+      // Mark thumbnail as completed but without a path (user will create it later)
+      partialAssets.thumbnail = { 
+        status: 'success'
+      };
+      logger.info(`Thumbnail marked for later creation via generator`);
     }
     
     // Step 7: Save script to output folder (in case it wasn't saved yet)
@@ -472,7 +628,7 @@ export const continueAfterScriptApproval = async (jobId: string, approvedScript:
     const totalSeconds = totalTime % 60;
     
     const finalStatus = hasAnyFailure ? 'partial' : 'completed';
-    const statusMessage = hasAnyFailure 
+    let statusMessage = hasAnyFailure 
       ? `Partially completed in ${totalMinutes}m ${totalSeconds}s. Some assets may have failed.`
       : `Completed in ${totalMinutes}m ${totalSeconds}s!`;
     
@@ -487,6 +643,7 @@ export const continueAfterScriptApproval = async (jobId: string, approvedScript:
     emitProgress(jobId, statusMessage, 100, false, {
       elapsedSeconds: totalTime
     });
+    
     emitVideoComplete(jobId, `/api/video/${jobId}/download-assets`);
     
     // Clean up stored job data

@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { auth } from '../config/firebase-admin';
-import { logger } from '../utils/logger';
+import logger from '../utils/logger';
 
 // Extend Express Request to include user
 declare global {

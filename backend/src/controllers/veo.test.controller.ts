@@ -15,9 +15,9 @@ export const testVeoGeneration = async (req: Request, res: Response) => {
 
     logger.info(`Testing Veo generation with prompt: ${prompt}`);
 
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = process.env.GOOGLE_AI_API_KEY || process.env.GEMINI_API_KEY;
     if (!apiKey) {
-      return res.status(500).json({ error: 'GEMINI_API_KEY not found in environment variables' });
+      return res.status(500).json({ error: 'GOOGLE_AI_API_KEY or GEMINI_API_KEY not found in environment variables' });
     }
 
     const testId = uuidv4();

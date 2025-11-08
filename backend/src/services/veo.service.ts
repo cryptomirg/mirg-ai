@@ -4,7 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import axios from 'axios';
 
-const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || '');
+const genAI = new GoogleGenerativeAI(process.env.GOOGLE_AI_API_KEY || process.env.GEMINI_API_KEY || '');
 
 interface VeoGenerationConfig {
   aspectRatio?: '16:9' | '9:16';
@@ -35,9 +35,9 @@ export const generateVeoVideo = async (
 
     // For the Veo API, we'll need to use the REST API directly
     // Since the @google/generative-ai package doesn't have full Veo support yet
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = process.env.GOOGLE_AI_API_KEY || process.env.GEMINI_API_KEY;
     if (!apiKey) {
-      throw new Error('GEMINI_API_KEY not found in environment variables');
+      throw new Error('GOOGLE_AI_API_KEY or GEMINI_API_KEY not found in environment variables');
     }
 
     // Convert image buffer to base64

@@ -1,7 +1,7 @@
 {
-  "name": "autogen-vid",
+  "name": "mirg",
   "version": "1.0.0",
-  "description": "Automated AI Video Generation System",
+  "description": "Mirg - AI Video Generation Platform",
   "scripts": {
     "setup": "npm install && cd frontend && npm install && cd ../backend && npm install",
     "dev": "concurrently \"npm run dev:backend\" \"npm run dev:frontend\"",

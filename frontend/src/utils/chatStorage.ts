@@ -41,45 +41,88 @@ export const chatStorage = {
   // Get all sessions for a user
   async getAllSessions(userId: string): Promise<ChatSession[]> {
     try {
-      if (!userId) return [];
+      if (!userId) {
+        console.warn('[getAllSessions] No userId provided');
+        return [];
+      }
       
+      console.log('[getAllSessions] Fetching sessions for user:', userId);
       const sessionsRef = collection(db, 'users', userId, 'sessions');
       const q = query(sessionsRef, orderBy('lastMessageAt', 'desc'));
       const snapshot = await getDocs(q);
       
+      console.log('[getAllSessions] Found', snapshot.size, 'documents');
+      
       const sessions: ChatSession[] = [];
       snapshot.forEach((doc) => {
         const data = doc.data();
+        console.log('[getAllSessions] Session:', doc.id, 'Title:', data.title, 'Messages:', data.messages?.length);
         sessions.push({
           id: doc.id,
-          title: data.title,
+          title: data.title || 'Untitled Chat',
           createdAt: data.createdAt?.toDate() || new Date(),
           lastMessageAt: data.lastMessageAt?.toDate() || new Date(),
           messageCount: data.messages?.length || 0
         });
       });
       
+      console.log('[getAllSessions] Returning', sessions.length, 'sessions');
       return sessions;
     } catch (error) {
-      console.error('Error loading sessions:', error);
-      return [];
+      console.error('[getAllSessions] Error loading sessions:', error);
+      // If orderBy fails (missing index), try without ordering
+      try {
+        console.log('[getAllSessions] Retrying without orderBy...');
+        const sessionsRef = collection(db, 'users', userId, 'sessions');
+        const snapshot = await getDocs(sessionsRef);
+        
+        const sessions: ChatSession[] = [];
+        snapshot.forEach((doc) => {
+          const data = doc.data();
+          sessions.push({
+            id: doc.id,
+            title: data.title || 'Untitled Chat',
+            createdAt: data.createdAt?.toDate() || new Date(),
+            lastMessageAt: data.lastMessageAt?.toDate() || new Date(),
+            messageCount: data.messages?.length || 0
+          });
+        });
+        
+        // Sort manually
+        sessions.sort((a, b) => b.lastMessageAt.getTime() - a.lastMessageAt.getTime());
+        
+        console.log('[getAllSessions] Retry successful, returning', sessions.length, 'sessions');
+        return sessions;
+      } catch (retryError) {
+        console.error('[getAllSessions] Retry failed:', retryError);
+        return [];
+      }
     }
   },
 
   // Get a specific session
   async getSession(userId: string, sessionId: string): Promise<StoredSession | null> {
     try {
-      if (!userId) return null;
+      if (!userId) {
+        console.warn('[getSession] No userId provided');
+        return null;
+      }
       
+      console.log('[getSession] Fetching session:', sessionId, 'for user:', userId);
       const sessionRef = doc(db, 'users', userId, 'sessions', sessionId);
       const sessionDoc = await getDoc(sessionRef);
       
-      if (!sessionDoc.exists()) return null;
+      if (!sessionDoc.exists()) {
+        console.warn('[getSession] Session not found:', sessionId);
+        return null;
+      }
       
       const data = sessionDoc.data();
+      console.log('[getSession] Session found:', sessionId, 'Messages:', data.messages?.length);
+      
       return {
         id: sessionDoc.id,
-        title: data.title,
+        title: data.title || 'Untitled Chat',
         createdAt: data.createdAt?.toDate().toISOString() || new Date().toISOString(),
         lastMessageAt: data.lastMessageAt?.toDate().toISOString() || new Date().toISOString(),
         messages: data.messages || [],
@@ -88,7 +131,7 @@ export const chatStorage = {
         activeAssets: data.activeAssets
       };
     } catch (error) {
-      console.error('Error loading session:', error);
+      console.error('[getSession] Error loading session:', error);
       return null;
     }
   },
@@ -96,11 +139,22 @@ export const chatStorage = {
   // Save/update a session
   async saveSession(userId: string, session: StoredSession): Promise<void> {
     try {
-      if (!userId) return;
+      console.log('[chatStorage.saveSession] Starting save:', {
+        userId,
+        sessionId: session.id,
+        messageCount: session.messages.length,
+        title: session.title
+      });
+      
+      if (!userId) {
+        console.error('[chatStorage.saveSession] No userId provided!');
+        return;
+      }
       
       const sessionRef = doc(db, 'users', userId, 'sessions', session.id);
+      console.log('[chatStorage.saveSession] Firestore path:', `users/${userId}/sessions/${session.id}`);
       
-      await setDoc(sessionRef, {
+      const dataToSave = {
         title: session.title,
         createdAt: Timestamp.fromDate(new Date(session.createdAt)),
         lastMessageAt: Timestamp.fromDate(new Date(session.lastMessageAt)),
@@ -108,9 +162,13 @@ export const chatStorage = {
         jobId: session.jobId || null,
         generationState: session.generationState || null,
         activeAssets: session.activeAssets || null
-      }, { merge: true });
+      };
+      
+      console.log('[chatStorage.saveSession] Calling Firestore setDoc...');
+      await setDoc(sessionRef, dataToSave, { merge: true });
+      console.log('[chatStorage.saveSession] ✅ Firestore setDoc completed successfully');
     } catch (error) {
-      console.error('Error saving session:', error);
+      console.error('[chatStorage.saveSession] ❌ Error saving session:', error);
       throw error;
     }
   },
@@ -187,11 +245,22 @@ export const chatStorage = {
     localStorage.removeItem(CURRENT_SESSION_KEY);
   },
 
-  // Generate title from first message
+  // Generate title from first 4 words of first message
   generateTitle(firstMessage: string): string {
-    const words = firstMessage.trim().split(' ');
-    if (words.length <= 6) return firstMessage;
-    return words.slice(0, 6).join(' ') + '...';
+    // Take first 4 words, capitalize first letter of each
+    const words = firstMessage
+      .trim()
+      .split(/\s+/) // Split by whitespace
+      .slice(0, 4); // Take first 4 words
+    
+    if (words.length === 0) return 'New Chat';
+    
+    // Capitalize first letter of each word
+    const title = words
+      .map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+      .join(' ');
+    
+    return title;
   },
 
   // Migrate localStorage sessions to Firestore (one-time)

@@ -7,17 +7,91 @@ const client = new ElevenLabsClient({
   apiKey: process.env.ELEVENLABS_API_KEY
 });
 
-// ElevenLabs voice IDs (premade voices)
+// ElevenLabs voice IDs (premade voices) with descriptions
 const VOICES = {
-  'rachel': '21m00Tcm4TlvDq8ikWAM',      // Female, calm
-  'domi': 'AZnzlk1XvdvUeBnXmlld',        // Female, strong
-  'bella': 'EXAVITQu4vr4xnSDxMaL',       // Female, soft
-  'antoni': 'ErXwobaYiN019PkySvjV',      // Male, well-rounded
-  'elli': 'MF3mGyEYCl7XYWbV9V6O',        // Male, emotional
-  'josh': 'TxGEqnHWrfWFTfGW9XjX',        // Male, deep
-  'arnold': 'VR6AewLTigWG4xSOukaG',      // Male, crisp
-  'adam': 'pNInz6obpgDQGcFmaJgB',        // Male, deep (good for documentaries)
-  'sam': 'yoZ06aMxZJJ28mfd3POQ'          // Male, dynamic
+  'rachel': { id: '21m00Tcm4TlvDq8ikWAM', name: 'Rachel', gender: 'female', description: 'Calm and soothing, ideal for storytelling' },
+  'domi': { id: 'AZnzlk1XvdvUeBnXmlld', name: 'Domi', gender: 'female', description: 'Strong and confident voice' },
+  'bella': { id: 'EXAVITQu4vr4xnSDxMaL', name: 'Bella', gender: 'female', description: 'Soft and gentle tone' },
+  'antoni': { id: 'ErXwobaYiN019PkySvjV', name: 'Antoni', gender: 'male', description: 'Well-rounded and versatile' },
+  'elli': { id: 'MF3mGyEYCl7XYWbV9V6O', name: 'Elli', gender: 'male', description: 'Emotional and expressive' },
+  'josh': { id: 'TxGEqnHWrfWFTfGW9XjX', name: 'Josh', gender: 'male', description: 'Deep and authoritative' },
+  'arnold': { id: 'VR6AewLTigWG4xSOukaG', name: 'Arnold', gender: 'male', description: 'Crisp and clear articulation' },
+  'adam': { id: 'pNInz6obpgDQGcFmaJgB', name: 'Adam', gender: 'male', description: 'Deep voice, perfect for documentaries' },
+  'sam': { id: 'yoZ06aMxZJJ28mfd3POQ', name: 'Sam', gender: 'male', description: 'Dynamic and engaging' }
+};
+
+export interface VoiceInfo {
+  id: string;
+  name: string;
+  gender: string;
+  description: string;
+  previewUrl?: string;
+}
+
+// Get list of available voices with previews
+export const getAvailableVoices = async (): Promise<VoiceInfo[]> => {
+  try {
+    logger.info('Fetching available voices from ElevenLabs');
+    
+    // Get voices from ElevenLabs API
+    const voicesResponse = await client.voices.getAll();
+    
+    // Map our voice keys to ElevenLabs voices
+    const availableVoices: VoiceInfo[] = [];
+    
+    for (const [key, voiceInfo] of Object.entries(VOICES)) {
+      const elevenLabsVoice = voicesResponse.voices.find((v: any) => v.voice_id === voiceInfo.id);
+      
+      availableVoices.push({
+        id: key,
+        name: voiceInfo.name,
+        gender: voiceInfo.gender,
+        description: voiceInfo.description,
+        previewUrl: elevenLabsVoice?.previewUrl || undefined
+      });
+    }
+    
+    logger.info(`Retrieved ${availableVoices.length} voices`);
+    return availableVoices;
+  } catch (error: any) {
+    logger.error('Error fetching voices from ElevenLabs:', error);
+    // Return basic info without preview URLs if API call fails
+    return Object.entries(VOICES).map(([key, voiceInfo]) => ({
+      id: key,
+      name: voiceInfo.name,
+      gender: voiceInfo.gender,
+      description: voiceInfo.description
+    }));
+  }
+};
+
+// Generate a short preview for a voice
+export const generateVoicePreview = async (voiceKey: string): Promise<Buffer> => {
+  try {
+    const voiceInfo = VOICES[voiceKey as keyof typeof VOICES];
+    if (!voiceInfo) {
+      throw new Error(`Voice ${voiceKey} not found`);
+    }
+    
+    logger.info(`Generating preview for voice: ${voiceKey}`);
+    
+    const previewText = "This is a preview of how this voice sounds. Perfect for your video narration.";
+    
+    const audioResponse = await client.textToSpeech.convert(
+      voiceInfo.id,
+      {
+        text: previewText,
+        modelId: 'eleven_multilingual_v2',
+        outputFormat: 'mp3_44100_128'
+      }
+    );
+    
+    const buffer = await convertToBuffer(audioResponse);
+    return buffer;
+  } catch (error: any) {
+    logger.error(`Error generating voice preview for ${voiceKey}:`, error);
+    throw error;
+  }
 };
 
 export const generateVoiceover = async (
@@ -74,8 +148,8 @@ export const generateVoiceover = async (
           voiceId,
           {
             text: chunks[i],
-            model_id: 'eleven_multilingual_v2',
-            output_format: 'mp3_44100_128'
+            modelId: 'eleven_multilingual_v2',
+            outputFormat: 'mp3_44100_128'
           }
         );
 
@@ -112,15 +186,21 @@ export const generateVoiceover = async (
 const getVoiceId = (voiceName: string): string => {
   // Map UI voice names to ElevenLabs voice IDs
   const voiceMap: Record<string, string> = {
-    'onyx': VOICES.adam,        // Deep male
-    'echo': VOICES.josh,        // Male
-    'fable': VOICES.arnold,     // British male style
-    'alloy': VOICES.antoni,     // Neutral
-    'nova': VOICES.rachel,      // Female
-    'shimmer': VOICES.bella     // Female
+    'onyx': VOICES.adam.id,        // Deep male
+    'echo': VOICES.josh.id,        // Male
+    'fable': VOICES.arnold.id,     // British male style
+    'alloy': VOICES.antoni.id,     // Neutral
+    'nova': VOICES.rachel.id,      // Female
+    'shimmer': VOICES.bella.id     // Female
   };
   
-  return voiceMap[voiceName.toLowerCase()] || VOICES.adam;
+  // Also allow direct voice key access (e.g., 'adam', 'rachel')
+  const voiceKey = voiceName.toLowerCase();
+  if (VOICES[voiceKey as keyof typeof VOICES]) {
+    return VOICES[voiceKey as keyof typeof VOICES].id;
+  }
+  
+  return voiceMap[voiceKey] || VOICES.adam.id;
 };
 
 const convertToBuffer = async (response: any): Promise<Buffer> => {
@@ -170,17 +250,6 @@ const convertToBuffer = async (response: any): Promise<Buffer> => {
   }
 };
 
-export const getAvailableVoices = () => {
-  return [
-    { id: 'onyx', name: 'Adam (Deep Male)', description: 'Perfect for documentaries' },
-    { id: 'echo', name: 'Josh (Male)', description: 'Deep and engaging' },
-    { id: 'fable', name: 'Arnold (Male)', description: 'Crisp and clear' },
-    { id: 'alloy', name: 'Antoni (Neutral)', description: 'Well-rounded' },
-    { id: 'nova', name: 'Rachel (Female)', description: 'Calm and professional' },
-    { id: 'shimmer', name: 'Bella (Female)', description: 'Soft and engaging' }
-  ];
-};
-
 // Test function for debugging ElevenLabs
 export const testElevenLabsVoice = async (
   text: string,
@@ -199,8 +268,8 @@ export const testElevenLabsVoice = async (
       voiceId,
       {
         text: text,
-        model_id: 'eleven_multilingual_v2',
-        output_format: 'mp3_44100_128'
+        modelId: 'eleven_multilingual_v2',
+        outputFormat: 'mp3_44100_128'
       }
     );
     

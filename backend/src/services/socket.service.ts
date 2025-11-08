@@ -87,6 +87,18 @@ export const emitAudioGenerated = (jobId: string, duration: number) => {
   }
 };
 
+export const emitTitleTagsGenerated = (jobId: string, titles: string[], tags: string[]) => {
+  if (io) {
+    io.to(`job-${jobId}`).emit('titleTagsGenerated', {
+      jobId,
+      titles,
+      tags,
+      timestamp: new Date().toISOString()
+    });
+    logger.info(`Emitted titleTagsGenerated event for job ${jobId} with ${titles.length} titles and ${tags.length} tags`);
+  }
+};
+
 export const emitVideoComplete = (jobId: string, downloadUrl: string) => {
   if (io) {
     io.to(`job-${jobId}`).emit('videoComplete', {
@@ -106,6 +118,28 @@ export const emitError = (jobId: string, message: string) => {
       timestamp: new Date().toISOString()
     });
     logger.error(`Emitted error event for job ${jobId}: ${message}`);
+  }
+};
+
+export const emitThumbnailPromptGenerated = (jobId: string, prompt: string) => {
+  if (io) {
+    io.to(`job-${jobId}`).emit('thumbnailPromptGenerated', {
+      jobId,
+      prompt,
+      timestamp: new Date().toISOString()
+    });
+    logger.info(`Emitted thumbnailPromptGenerated event for job ${jobId}`);
+  }
+};
+
+export const emitThumbnailGenerated = (jobId: string, thumbnailPath: string) => {
+  if (io) {
+    io.to(`job-${jobId}`).emit('thumbnailGenerated', {
+      jobId,
+      thumbnailPath,
+      timestamp: new Date().toISOString()
+    });
+    logger.info(`Emitted thumbnailGenerated event for job ${jobId}`);
   }
 };
 

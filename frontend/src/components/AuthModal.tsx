@@ -50,9 +50,13 @@ function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
         return;
       }
 
-      // Success
-      onSuccess?.();
+      // Success - close modal first, then call onSuccess
+      setLoading(false);
       onClose();
+      // Small delay to ensure modal closes smoothly
+      setTimeout(() => {
+        onSuccess?.();
+      }, 100);
     } catch (error: any) {
       console.error('Auth error:', error);
       
@@ -72,7 +76,6 @@ function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
       } else {
         setError(error.message || 'An error occurred. Please try again.');
       }
-    } finally {
       setLoading(false);
     }
   };
@@ -82,12 +85,16 @@ function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
     setLoading(true);
     try {
       await loginWithGoogle();
-      onSuccess?.();
+      // Success - close modal first, then call onSuccess
+      setLoading(false);
       onClose();
+      // Small delay to ensure modal closes smoothly
+      setTimeout(() => {
+        onSuccess?.();
+      }, 100);
     } catch (error: any) {
       console.error('Google login error:', error);
       setError('Failed to login with Google. Please try again.');
-    } finally {
       setLoading(false);
     }
   };
@@ -99,6 +106,7 @@ function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
     setConfirmPassword('');
     setError('');
     setResetEmailSent(false);
+    setLoading(false);
   };
 
   const switchMode = (newMode: 'login' | 'signup' | 'reset') => {
@@ -106,12 +114,24 @@ function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
     resetForm();
   };
 
+  // Reset form when modal closes
+  const handleClose = () => {
+    resetForm();
+    onClose();
+  };
+
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md relative animate-fade-in">
+    <div 
+      className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4"
+      onClick={handleClose}
+    >
+      <div 
+        className="bg-white rounded-2xl shadow-2xl w-full max-w-md relative animate-fade-in"
+        onClick={(e) => e.stopPropagation()}
+      >
         {/* Close button */}
         <button
-          onClick={onClose}
+          onClick={handleClose}
           className="absolute top-4 right-4 text-gray-400 hover:text-gray-600 transition-colors"
         >
           <X className="w-6 h-6" />

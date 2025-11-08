@@ -22,6 +22,7 @@ export interface PartialAssets {
   script?: { status: 'success' | 'failed'; path?: string; error?: string };
   audio?: { status: 'success' | 'failed'; path?: string; duration?: number; error?: string };
   images?: { status: 'success' | 'failed'; paths?: string[]; count?: number; error?: string };
+  titleTags?: { status: 'success' | 'failed'; path?: string; titles?: string[]; tags?: string[]; error?: string };
   thumbnail?: { status: 'success' | 'failed'; path?: string; error?: string };
   videos?: { status: 'success' | 'failed'; paths?: string[]; count?: number; error?: string };
 }
